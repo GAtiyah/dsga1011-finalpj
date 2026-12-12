@@ -1,0 +1,57 @@
+model:
+  repo_id: Qwen/Qwen2.5-1.5B-Instruct
+  revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+  snapshot_path: cache/Qwen2.5-1.5B-Instruct
+
+dataset:
+  repo_id: openai/gsm8k
+  revision: 740312add88f781978c0658806c59bc2815b9866
+  snapshot_path: cache/gsm8k
+  config: main
+  data_files:
+    train: main/train-00000-of-00001.parquet
+    test: main/test-00000-of-00001.parquet
+
+sampling:
+  seed: 1011
+  pilot_questions: 20
+  formal_questions: 200
+  folds: 5
+  high_entropy_fraction: 0.20
+  min_candidate_probability: 0.05
+  pilot_sites_per_question: 2
+  pilot_rollouts_per_branch: 8
+
+decoding:
+  common:
+    max_new_tokens: 384
+    num_beams: 1
+    repetition_penalty: 1.0
+    eos_token_id: [151645, 151643]
+    pad_token_id: 151643
+  reference:
+    do_sample: false
+    output_logits: true
+    return_dict_in_generate: true
+  rollout:
+    do_sample: true
+    temperature: 0.8
+    top_p: 1.0
+    top_k: 0
+
+# Selected for the formal experiment after the two 20-question pilot runs.
+prompt_instruction: "Show brief calculations. End your response with a separate line in the format #### <number>."
+prompt_retest_instruction: >-
+  Show brief calculations. Then start a new line. On that final line, write exactly
+  four hash signs, one space, and your numeric answer: #### <number>.
+  Omit units, currency symbols, and sentence-ending punctuation on that line.
+  End your response there.
+use_d_ctx: true
+
+formal:
+  manifest_sha256: dff1275900136ae62359e1f5c6f56f6c951723c0260ccdebd8b9a2adf4e6759e
+  sites_per_question: 3
+  repeats_per_branch: 12
+  min_valid_per_branch: 8
+  blind_questions: 60
+  distance_tie_tolerance: 1.0e-6

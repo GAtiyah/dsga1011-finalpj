@@ -1,0 +1,15 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+/env/
+.env
+
+# Downloaded snapshots and generated experiment files
+/cache/
+/results/
+/tmp/
+slurm-*.out
+*.safetensors
+private_key.json
