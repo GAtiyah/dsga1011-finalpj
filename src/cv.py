@@ -14,8 +14,14 @@ import numpy as np
 from src.analysis import adjusted_controls, load_score_table
 
 
-# All three designs include an intercept. Each successive model adds predictors.
-MODELS = {"entropy": 3, "adjusted": 6, "adjusted_plus_D": 7}
+# Column order: intercept, H, H^2, relative position, probability mass, log ratio, z(D).
+MODELS = {
+    "training_mean": (0,),
+    "entropy": (0, 1, 2),
+    "entropy_plus_D": (0, 1, 2, 6),
+    "adjusted": (0, 1, 2, 3, 4, 5),
+    "adjusted_plus_D": (0, 1, 2, 3, 4, 5, 6),
+}
 SITE_FIELDS = ["split", "fold", "row_index", "position", "ab_usable", "I_ab", "entropy",
                "relative_position", "probability_mass", "log_probability_ratio", "distance_ab"]
 
@@ -51,9 +57,12 @@ def cross_validate(rows, question_folds, seed, replicates=2000):
     report = {
         "questions": len(qids), "sites": len(sample), "seed": seed,
         "folds": [{"fold": f, "questions": len(strata[f]), "sites": int(np.sum(site_folds == f))} for f in folds],
-        "question_mean_mse": dict.fromkeys(MODELS), "delta_mse": None, "ci95": None,
-        "bootstrap_requested": replicates, "bootstrap_estimable": 0,
+        "question_mean_mse": dict.fromkeys(MODELS),
     }
+    gains = {k: dict(delta_mse=None, ci95=None, bootstrap_requested=replicates, bootstrap_estimable=0)
+             for k in ("adjusted", "entropy")}
+    # Keep the original adjusted contrast at the top level for existing readers.
+    report.update(distance_gains=gains, **gains["adjusted"])
     if not sample:
         return dict(report, reason="No usable A/B sites"), []
     controls = adjusted_controls(sample)
@@ -62,11 +71,11 @@ def cross_validate(rows, question_folds, seed, replicates=2000):
     if not all(np.isfinite(a).all() for a in (controls, d, y)):
         raise ValueError("Nonfinite outcome or predictor at a usable A/B site")
 
-    def evaluate(multiplicity, models, diagnostics=False):
+    def evaluate(multiplicity, diagnostics=False):
         # Every original question or bootstrap copy has one unit of total weight.
         w = multiplicity[group] / sizes[group]
         included = w > 0
-        pred = np.full((len(sample), len(models)), np.nan)
+        pred = np.full((len(sample), len(MODELS)), np.nan)
         for ordinal, fold in enumerate(folds):
             test = included & (site_folds == fold)
             train = included & (site_folds != fold)
@@ -82,41 +91,51 @@ def cross_validate(rows, question_folds, seed, replicates=2000):
                 report["folds"][ordinal].update(train_distance_mean=mean, train_distance_sd=sd)
             # For constant training D, a distinct held-out D lies outside the training span.
             design = np.column_stack((controls, (d - mean) / (sd or 1.)))
-            for j, name in enumerate(models):
-                cols = MODELS[name]
-                fitted = held_out_predictions(design[train, :cols], y[train], w[train], design[test, :cols])
+            for j, (name, cols) in enumerate(MODELS.items()):
+                if name == "training_mean":
+                    pred[test, j] = np.average(y[train], weights=w[train])
+                    continue
+                x = design[:, cols]
+                fitted = held_out_predictions(x[train], y[train], w[train], x[test])
                 if fitted is not None:
                     pred[test, j] = fitted
         errors = (pred[included] - y[included, None])**2
         mse = np.average(errors, weights=w[included], axis=0)
-        return pred, mse
+        return pred, dict(zip(MODELS, mse))
 
-    names = list(MODELS)
-    pred, mse = evaluate(np.ones(len(qids), dtype=int), names, diagnostics=True)
-    report["question_mean_mse"] = {k: float(v) if np.isfinite(v) else None for k, v in zip(names, mse)}
+    pred, mse = evaluate(np.ones(len(qids), dtype=int), diagnostics=True)
+    report["question_mean_mse"] = {k: float(v) if np.isfinite(v) else None for k, v in mse.items()}
     records = []
     for r, values in zip(sample, pred):
         record = {k: r[k] for k in ("row_index", "position", "fold", "I_ab")}
-        record.update({f"prediction_{k}": float(v) if np.isfinite(v) else None for k, v in zip(names, values)})
+        record.update({f"prediction_{k}": float(v) if np.isfinite(v) else None for k, v in zip(MODELS, values)})
         records.append(record)
-    if not np.isfinite(mse[1:]).all():
-        return dict(report, reason="A paired model could not predict every held-out site from its training fold"), records
-    report["delta_mse"] = float(mse[1] - mse[2])
+
+    for base, gain in gains.items():
+        delta = mse[base] - mse[base + "_plus_D"]
+        if np.isfinite(delta):
+            gain["delta_mse"] = float(delta)
+        else:
+            gain["reason"] = "A paired model could not predict every held-out site from its training fold"
 
     rng = np.random.default_rng(seed)
-    deltas = []
+    deltas = {base: [] for base in gains}
     for _ in range(replicates):
         multiplicity = np.zeros(len(qids), dtype=int)
         for ids in strata.values():
             if len(ids):
                 sampled = rng.integers(len(ids), size=len(ids))
                 multiplicity[ids] = np.bincount(sampled, minlength=len(ids))
-        _, boot_mse = evaluate(multiplicity, ("adjusted", "adjusted_plus_D"))
-        if np.isfinite(boot_mse).all():
-            deltas.append(float(boot_mse[0] - boot_mse[1]))
-    report["bootstrap_estimable"] = len(deltas)
-    if len(deltas) >= 2:
-        report["ci95"] = np.quantile(deltas, [.025, .975]).tolist()
+        _, boot_mse = evaluate(multiplicity)
+        for base in gains:
+            delta = boot_mse[base] - boot_mse[base + "_plus_D"]
+            if np.isfinite(delta):
+                deltas[base].append(float(delta))
+    for base, gain in gains.items():
+        gain["bootstrap_estimable"] = len(deltas[base])
+        if gain["delta_mse"] is not None and len(deltas[base]) >= 2:
+            gain["ci95"] = np.quantile(deltas[base], [.025, .975]).tolist()
+    report.update(gains["adjusted"])
     return report, records
 
 

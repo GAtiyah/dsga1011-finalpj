@@ -56,7 +56,7 @@ class CrossValidationTests(unittest.TestCase):
         report, predictions = cross_validate(self.rows, self.folds, seed=7, replicates=40)
         self.assertEqual((report["sites"], report["questions"], len(predictions)), (30, 15, 30))
         base, full = self.direct_mse(list(self.folds))
-        np.testing.assert_allclose(list(report["question_mean_mse"].values()), [base, base, full])
+        np.testing.assert_allclose(list(report["question_mean_mse"].values()), [base, base, full, base, full])
         self.assertAlmostEqual(report["delta_mse"], base-full)
         rng = np.random.default_rng(7)
         deltas = []
@@ -69,6 +69,37 @@ class CrossValidationTests(unittest.TestCase):
             deltas.append(base-full)
         self.assertEqual(report["bootstrap_estimable"], 40)
         np.testing.assert_allclose(report["ci95"], np.quantile(deltas, [.025, .975]))
+        for contrast in report["distance_gains"].values():
+            self.assertAlmostEqual(contrast["delta_mse"], report["delta_mse"])
+            self.assertEqual(contrast["bootstrap_estimable"], 40)
+            np.testing.assert_allclose(contrast["ci95"], report["ci95"])
+
+    def test_new_baselines_use_only_training_questions_and_the_specified_columns(self):
+        rows = [dict(r, entropy=.1 * (1 + (r["row_index"] + r["position"]) % 6),
+                     relative_position=.04 * r["row_index"] + .03 * r["position"])
+                for r in self.rows if r["ab_usable"]]
+        report, pred = cross_validate(rows, self.folds, seed=1011, replicates=3)
+        for fold in range(1, 6):
+            train = [r for r in rows if r["fold"] != fold]
+            means = [np.mean([r["I_ab"] for r in train if r["row_index"] == q])
+                     for q in self.folds if self.folds[q] != fold]
+            root = np.sqrt([1 / (1 + r["row_index"] % 3) for r in train])
+
+            def predictors(r):
+                h = r["entropy"]
+                return [1., h, h*h, r["distance_ab"]]
+
+            x = np.array([predictors(r) for r in train])
+            y = np.array([r["I_ab"] for r in train])
+            coef = np.linalg.lstsq(x * root[:, None], y * root, rcond=None)[0]
+            for r, p in zip(rows, pred):
+                if r["fold"] == fold:
+                    self.assertAlmostEqual(p["prediction_training_mean"], np.mean(means))
+                    self.assertAlmostEqual(p["prediction_entropy_plus_D"], np.dot(predictors(r), coef))
+        mse = report["question_mean_mse"]
+        self.assertAlmostEqual(report["distance_gains"]["entropy"]["delta_mse"],
+                               mse["entropy"] - mse["entropy_plus_D"])
+        self.assertAlmostEqual(report["delta_mse"], mse["adjusted"] - mse["adjusted_plus_D"])
 
     def test_heldout_outcomes_and_distance_scaling(self):
         original, p = cross_validate(self.rows, self.folds, 8, replicates=2)
@@ -85,7 +116,7 @@ class CrossValidationTests(unittest.TestCase):
                        for q, f in self.folds.items() if f != 1]
         self.assertAlmostEqual(result["folds"][0]["train_distance_mean"], float(np.mean(train_means)))
 
-    def test_scores_all_three_models_and_checks_saved_fold_and_manifest(self):
+    def test_scores_all_five_models_and_checks_saved_fold_and_manifest(self):
         with TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
             path = Path(temp)
             splits = path / "splits.json"
@@ -104,7 +135,8 @@ class CrossValidationTests(unittest.TestCase):
             with (out / "oof_predictions.csv").open() as stream:
                 records = list(csv.DictReader(stream))
             self.assertEqual(len({(r["row_index"], r["position"]) for r in records}), 30)
-            self.assertTrue(all(r["prediction_adjusted_plus_D"] for r in records))
+            for model in ("training_mean", "entropy", "entropy_plus_D", "adjusted", "adjusted_plus_D"):
+                self.assertTrue(all(r[f"prediction_{model}"] for r in records))
             self.rows[0]["fold"] = 2
             pq.write_table(pa.Table.from_pylist(self.rows), table)
             with self.assertRaisesRegex(ValueError, "fold"):

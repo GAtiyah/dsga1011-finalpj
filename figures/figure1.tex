@@ -1,0 +1,104 @@
+\documentclass[tikz,border=1pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{tgheros}
+\renewcommand{\familydefault}{\sfdefault}
+\definecolor{ink}{HTML}{142F42}
+\definecolor{muted}{HTML}{425C70}
+\definecolor{card}{HTML}{F5F7FA}
+\definecolor{ruleline}{HTML}{CDD9E1}
+\definecolor{branchA}{HTML}{11658A}
+\definecolor{branchB}{HTML}{AF4D22}
+\definecolor{skip}{HTML}{CAD3DB}
+\definecolor{darkviolet}{HTML}{5A398F}
+\definecolor{violetmax}{HTML}{AD90DE}
+\definecolor{lightviolet}{HTML}{F5F1FB}
+\newcommand{\bodyfont}{\fontsize{8.15}{9.4}\selectfont}
+\newcommand{\headfont}{\fontsize{9.25}{11}\selectfont\bfseries}
+\newcommand{\smallfont}{\fontsize{7.45}{8.7}\selectfont}
+\newcommand{\tokenbox}[2]{\begingroup\setlength{\fboxsep}{1.45pt}%
+  \colorbox{violetmax!#1!white}{\strut#2}\endgroup}
+\newcommand{\opener}{\textbackslash(}
+
+% The default shading comes from the verified greedy replay of GSM8K test row 64.
+% Each percentage is 100 * H / 1.7, rounded to four decimal places.
+% Define \ReplayFile to rebuild the shading from a fresh replay.
+\ifdefined\ReplayFile
+  \input{\ReplayFile}
+\else
+  \newcommand{\scaleEnd}{1.7}
+  \newcommand{\legendtext}{Token entropy in the three excerpts}
+  \newcommand{\rowTank}{\tokenbox{0.1021}{the}\kern.55pt%
+    \tokenbox{97.9073}{total}\kern.55pt%
+    \tokenbox{58.2081}{capacity}\kern.55pt%
+    \tokenbox{0.0506}{of}\kern.55pt%
+    \tokenbox{12.5771}{the}\kern.55pt%
+    \tokenbox{50.3684}{\textbf{tank}}}
+  \newcommand{\rowMath}{\tokenbox{44.3129}{the}\kern.55pt%
+    \tokenbox{21.5282}{fuel}\kern.55pt%
+    \tokenbox{0.2140}{efficiency}\kern.55pt%
+    \tokenbox{42.7216}{is}\kern.55pt%
+    \tokenbox{61.7168}{\textbf{\opener}}}
+  \newcommand{\rowMany}{\tokenbox{15.3698}{Next}\kern.55pt%
+    \tokenbox{0.0022}{,}\kern.55pt%
+    \tokenbox{23.0552}{we}\kern.55pt%
+    \tokenbox{86.3984}{calculate}\kern.55pt%
+    \tokenbox{31.3153}{how}\kern.55pt%
+    \tokenbox{40.3885}{\textbf{many}}}
+\fi
+
+\newcommand{\counts}[4]{%
+  \begin{scope}[shift={(#1,0)}]
+  \foreach \k in {1,...,12}{
+    \ifnum\k>#2\relax \def\chip{skip}\else\def\chip{#3}\fi
+    \fill[\chip,rounded corners=.7pt] ({(\k-1)*6},-92) rectangle ++(4.9,-7);
+  }
+  \node[anchor=north,text=#3,font=\bodyfont\bfseries] at (35.45,-104) {#2 of 12 valid};
+  \node[anchor=north,text=muted,font=\smallfont] at (35.45,-116) {#4 invalid};
+  \end{scope}
+}
+\begin{document}
+\begin{tikzpicture}[x=1pt,y=1pt,text=ink,inner sep=0pt,outer sep=0pt,
+    font=\bodyfont,every node/.style={anchor=west},line cap=round]
+  \fill[card,rounded corners=4pt] (0,0) rectangle (208,-174);
+  \fill[card,rounded corners=4pt] (215,0) rectangle (400,-174);
+  \node[font=\headfont] at (9,-11.8) {(a) Where is the model uncertain?};
+  \node[font=\bodyfont\bfseries,text=branchA] at (9,-29) {GSM8K test question \normalfont\bodyfont(paraphrased)};
+  \node at (9,-41) {Sophia drives 100 miles on 4 gallons of gas.};
+  \node at (9,-51.7) {How far can she drive on a full 12-gallon tank?};
+  \draw[ruleline,line width=.55pt] (9,-61.5) -- (199,-61.5);
+  \node[font=\smallfont\bfseries,text=muted] at (9,-72) {Pos.};
+  \node[font=\smallfont\bfseries,text=muted] at (32,-72) {Greedy solution excerpts};
+  \node[anchor=east,font=\smallfont\bfseries,text=muted] at (199,-72) {$H_t$ (nats)};
+  \fill[lightviolet,rounded corners=2pt] (5,-115) rectangle (203,-134);
+  \foreach \pos/\y/\entropy in {51/88/0.856,87/106/1.049,124/124/0.687}{
+    \node[anchor=east,text=muted] at (24,-\y) {\pos};
+    \node[anchor=east,text=darkviolet,font=\bodyfont\bfseries] at (199,-\y) {\entropy};
+  }
+  \node at (32,-88) {\rowTank};
+  \node at (32,-106) {\rowMath};
+  \node at (32,-124) {\rowMany};
+  \node[font=\smallfont,text=darkviolet] at (9,-145) {\legendtext};
+  \node[font=\smallfont,text=muted] at (9,-159.5) {0};
+  \shade[left color=white,right color=violetmax] (18,-156) rectangle (162,-163);
+  \draw[ruleline,line width=.35pt] (18,-156) rectangle (162,-163);
+  \node[anchor=east,font=\smallfont,text=muted] at (199,-159.5) {\scaleEnd\ nats};
+  \node[font=\headfont] at (224,-11.8) {(b) What changes at position 124?};
+  \node[anchor=center,font=\bodyfont] at (307.5,-31) {Next, we calculate how \ldots};
+  \node[anchor=center,font=\bodyfont\bfseries,text=darkviolet] at (307.5,-45) {$H_{124} = 0.687$ nats};
+  % The two leading candidates account for 99.9875 percent of the probability mass.
+  \fill[skip] (225,-56) rectangle (390,-73);
+  \fill[branchA] (225,-56) rectangle ({225+165*0.56210619},-73);
+  \fill[branchB] ({225+165*0.56210619},-56) rectangle ({225+165*0.99987498},-73);
+  \node[anchor=center,text=white,font=\bodyfont\bfseries] at (271.4,-64.5) {many\quad 56.2\%};
+  \node[anchor=center,text=white,font=\bodyfont\bfseries] at (353.9,-64.5) {far\quad 43.8\%};
+  \node[anchor=center,text=muted,font=\smallfont] at (307.5,-82.2) {Sampled continuations};
+  \draw[ruleline,line width=.55pt] (307.5,-92) -- (307.5,-125);
+  \counts{229.3}{8}{branchA}{4}
+  \counts{314.8}{10}{branchB}{2}
+  \node[anchor=center,font=\bodyfont\bfseries] at (307.5,-137) {All 18 valid answers were 300.};
+  \draw[ruleline,line width=.55pt] (225,-148) -- (390,-148);
+  \node[font=\smallfont] at (225,-160) {Distance $D=0.917$};
+  \node[anchor=east,font=\smallfont] at (390,-160) {Influence $\widehat I=0.000$};
+\end{tikzpicture}
+\end{document}

@@ -1,7 +1,8 @@
-"""Plot the entropy-stratified and same-prefix results and select the two planned examples."""
+"""Plot the distance, entropy-stratified and same-prefix results from the score table."""
 
 import argparse
 from collections import Counter, defaultdict
+import csv
 import hashlib
 import json
 import os
@@ -12,7 +13,82 @@ import numpy as np
 from transformers import AutoTokenizer
 
 from src.analysis import compare_prefixes, load_score_table, publish_summary
-from src.score import INVALID, site_counts, site_key
+from src.score import INVALID, PAIR_CATEGORIES, run_pair_categories, site_counts, site_key
+
+
+def draw_distance_figure(output, rows, primary, adjusted):
+    """Keep every usable observation at its measured coordinates, including negative estimates."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    points = sorted((r for r in rows if r["ab_usable"]), key=site_key)
+    counts = site_counts(points)
+    if not points or len({site_key(r) for r in points}) != len(points):
+        raise ValueError("Expected distinct usable A/B sites")
+    for fit in (primary, adjusted):
+        if any(fit[k] != n for k, n in counts.items()) or fit["beta_D"] is None or fit["ci95"] is None:
+            raise ValueError("Distance plot needs both fits on the same usable sample")
+    if any(r["pair_category"] not in PAIR_CATEGORIES or
+           not np.isfinite([r["distance_ab"], r["I_ab"]]).all() for r in points):
+        raise ValueError("Invalid category or nonfinite point in the distance plot")
+
+    fields = ("row_index", "position", "pair_category", "distance_ab", "I_ab")
+    with (output / "figure3_points.csv").open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(points)
+
+    navy, teal, rust = "#183549", "#126587", "#b4461e"
+    with plt.rc_context({"font.size": 9, "pdf.fonttype": 42, "axes.spines.top": False,
+                         "axes.spines.right": False, "text.color": navy, "axes.labelcolor": navy}):
+        fig, (ax, forest) = plt.subplots(2, 1, figsize=(6.5, 3.95), height_ratios=[2.3, 1],
+                                         layout="constrained")
+        ax.axhline(0, lw=.7, color="#889ba5", zorder=1)
+        ax.grid(axis="y", lw=.45, color="#d8e2e7", zorder=0)
+        styles = [(("word",), "Words", "o", teal, 16, .50),
+                  (("number",), "Numbers", "^", rust, 36, .95),
+                  (("operator", "mixed", "format_other"), "Other", "s", "#347d6f", 19, .68)]
+        for cats, label, marker, color, size, alpha in styles:
+            group = [r for r in points if r["pair_category"] in cats]
+            ax.scatter([r["distance_ab"] for r in group], [r["I_ab"] for r in group],
+                       s=size, marker=marker, edgecolors=color, alpha=alpha, linewidths=.75,
+                       facecolors="none" if label == "Other" else color, zorder=4 if label == "Numbers" else 3,
+                       label=f"{label} ({len(group)})")
+        ax.set_title("(a)  Token pairs", loc="left", fontsize=10, fontweight="bold", pad=9)
+        ax.legend(loc="lower right", bbox_to_anchor=(1.01, 1.005), ncol=3, frameon=False,
+                  columnspacing=.9, handletextpad=.15, fontsize=8)
+        ax.set(xlabel="Embedding distance", ylabel="Estimated influence")
+        ax.margins(x=.045, y=.11)
+        forest.set_title("(b)  Change in estimated influence per SD of distance",
+                         loc="left", fontsize=10, fontweight="bold", pad=6)
+        forest.axvline(0, color="#80939b", lw=1, ls="--")
+        for y, fit in enumerate((adjusted, primary)):
+            forest.hlines(y, *fit["ci95"], color=teal, lw=1.6)
+            forest.scatter(fit["ci95"], [y, y], color=teal, marker="|", s=44)
+            forest.scatter(fit["beta_D"], y, color=teal, s=22, zorder=3)
+        forest.set_yticks([0, 1], ["With token category", "Primary model"])
+        forest.set_ylim(-.6, 1.6)
+        forest.margins(x=.085)
+        forest.spines["left"].set_visible(False)
+        forest.tick_params(axis="y", length=0)
+        fig.savefig(output / "figure3.pdf", bbox_inches="tight", pad_inches=.06)
+        plt.close(fig)
+
+
+def run_distance_plot(score_dir, output):
+    # The category analysis uses all five categories even though the legend groups three.
+    categories = run_pair_categories(score_dir, output)
+    fields = ["split", "row_index", "position", "pair_category", "distance_ab", "I_ab", "ab_usable"]
+    _, rows, digest = load_score_table(score_dir, fields)
+    if digest != categories["site_scores_sha256"]:
+        raise ValueError("Score table changed between fitting and plotting")
+    with TemporaryDirectory(dir=output) as tmp:
+        stage = Path(tmp)
+        draw_distance_figure(stage, rows, categories["primary"], categories["category_adjusted"])
+        for path in stage.iterdir():
+            path.replace(output / path.name)
+    return categories
 
 
 def entropy_strata(rows):
@@ -171,5 +247,7 @@ def run(score_dir, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--score-dir", type=Path, required=True)
+    parser.add_argument("--distance", action="store_true", help="Plot the site data and two regression intervals")
     args = parser.parse_args()
-    run(args.score_dir, Path(os.environ["RUN_DIR"]))
+    runner = run_distance_plot if args.distance else run
+    runner(args.score_dir, Path(os.environ["RUN_DIR"]))

@@ -1,13 +1,35 @@
+import csv
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
-from src.figures import describe_cases, draw_figures, entropy_strata, select_cases
+from src.figures import describe_cases, draw_distance_figure, draw_figures, entropy_strata, select_cases
 
 
 class FigureTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("matplotlib"), "Plot rendering requires Matplotlib")
+    def test_distance_plot_keeps_raw_values_and_all_five_categories(self):
+        rows = [dict(split="test", row_index=i, position=1, distance_ab=x, I_ab=y,
+                     pair_category=c, ab_usable=True)
+                for i, (x, y, c) in enumerate([(1.08, -.12, "word"), (.17, .7, "number"),
+                                              (.75, 0., "mixed"), (.75, 0., "operator"),
+                                              (.67, .02, "format_other")])]
+        rows.append(dict(rows[0], position=2, I_ab=None, ab_usable=False))
+        fit = dict(questions=5, sites=5, beta_D=-.02, ci95=[-.03, .01])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            draw_distance_figure(path, rows, fit, fit)
+            self.assertTrue((path / "figure3.pdf").read_bytes().startswith(b"%PDF-"))
+            with (path / "figure3_points.csv").open() as stream:
+                exported = list(csv.DictReader(stream))
+            for key in ("distance_ab", "I_ab"):
+                self.assertEqual([float(r[key]) for r in exported], [r[key] for r in rows[:-1]])
+            self.assertEqual([r["pair_category"] for r in exported], [r["pair_category"] for r in rows[:-1]])
+            with self.assertRaisesRegex(ValueError, "same usable sample"):
+                draw_distance_figure(path, rows, fit, dict(fit, sites=4))
+
     def test_strata_keep_median_ties_and_give_each_question_equal_weight(self):
         rows = [{"row_index": q, "entropy": h, "distance_ab": d, "I_ab": y}
                 for h in (1., 2., 3.) for q, d, y in ((1, 0., 0.), (1, 0., .2), (2, 0., .5), (3, 1., -.1))]
